@@ -4,6 +4,7 @@ import {
   CAM_BACK,
   CAM_HEIGHT,
   CAM_LOOK_AHEAD,
+  KEY_STEER_SPEED,
   LANDING_Y,
   SCENE_DISTANCE,
   SHATTER_SECONDS,
@@ -23,6 +24,8 @@ import { createAudio } from './audio.js';
 import { createUI } from './ui.js';
 import { DEFAULTS, loadSettings, saveSettings } from './settings.js';
 import { getGestureMapping, setGestureSensitivity } from './gesture-config.js';
+import { fitFov } from './camera-fit.js';
+import { steerScale } from './steer-config.js';
 
 function disposeSubtree(root) {
   root.traverse((object) => {
@@ -50,15 +53,25 @@ renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x090807);
 
-const pmrem = new THREE.PMREMGenerator(renderer);
-const roomEnvironment = new RoomEnvironment();
-scene.environment = pmrem.fromScene(roomEnvironment, 0.04).texture;
-disposeSubtree(roomEnvironment);
-pmrem.dispose();
+/* 环境反光贴图：RoomEnvironment 只在生成时渲染一次，WebGL 上下文丢失恢复后内容不会重画，
+ * 所以抽成函数，启动时调用一次、上下文恢复时再调用一次。 */
+let environmentTarget = null;
+function buildEnvironment() {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const target = pmrem.fromScene(room, 0.04);
+  disposeSubtree(room);
+  pmrem.dispose();
+  if (environmentTarget) environmentTarget.dispose();
+  environmentTarget = target;
+  scene.environment = target.texture;
+}
+buildEnvironment();
 
 // 固定正视角：相机位置每帧由球深度推导（见渲染循环），不挂任何轨道控制器，
 // 因此左键拖拽 / 滚轮 / 右键 / 双指都不会改变视角。
-const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+const initialAspect = window.innerWidth / window.innerHeight;
+const camera = new THREE.PerspectiveCamera(fitFov(initialAspect), initialAspect, 0.1, 1000);
 camera.position.set(0, CAM_HEIGHT, CAM_BACK);
 camera.lookAt(0, LANDING_Y, -CAM_LOOK_AHEAD);
 
@@ -114,7 +127,7 @@ const ball = createBall(scene, track, {
     const px = track.pieceX(landedIndex);
     const centered = Math.abs(ball.state.lateralX - px) < 0.4;
     audio.land(ball.state.squash);
-    hud.registerHit(colorHex, centered);
+    hud.registerHit(colorHex, centered, Math.abs(ball.state.lateralX - px));
     ballFx.setColor(colorHex);
     ballFx.burst(ball.state.lateralX, LANDING_Y, ball.state.depth);
     bounceCount += 1;
@@ -163,7 +176,7 @@ function startLevel(index) {
   victoryPhase = null;
   victoryTimer = 0;
   suckData = null;
-  track.reset(0, level.trackMode);
+  track.reset(0, level.trackMode, level.stripRun);
   ball.reset();
   ballFx.setColor(track.colorOf(0));
   backdrop.switchTo(level.planet, 0);
@@ -476,14 +489,22 @@ function applyHandGesture() {
 
 /** 起跳的唯一入口：count 格连跳（空格 / 按钮 = 1，✌ 手势 = 2），顺带播音效 */
 function doJump(count = 1) {
-  ball.jump(count);
-  audio.jump();
+  if (ball.jump(count)) audio.jump();
+  else audio.deny();
 }
 
 handsBtn.addEventListener('click', () => toggleHands());
 if (new URLSearchParams(location.search).get('hands') === '1') toggleHands();
 
+const STEER_KEYS = { KeyA: -1, ArrowLeft: -1, KeyD: 1, ArrowRight: 1 };
+const keysHeld = new Set();
+
 window.addEventListener('keydown', (event) => {
+  if (STEER_KEYS[event.code]) {
+    keysHeld.add(event.code);
+    if (isPlaying()) event.preventDefault();
+    return;
+  }
   if (event.code === 'Escape') {
     if (screen === 'settings') closeSettings();
     else if (screen === 'levelselect') closeLevelSelect();
@@ -564,15 +585,22 @@ window.addEventListener('mousemove', (event) => {
   if (performance.now() - lastTouchTime < 600) return;
   // 视角已锁定，左键不再被相机占用，按住拖拽同样控球
   if (!canSteer()) return;
-  ball.steerBy(event.movementX * LEVELS[levelIndex].sensitivity);
+  ball.steerBy(event.movementX * steerScale(saved.sensitivity, window.innerWidth, false));
 });
 
 // —— 触控控球（手机 / 平板）：单指横向滑动 = 控球 ——
-const TOUCH_STEER_GAIN = 1.4;
 const touchPoints = new Map(); // pointerId -> 上一个 clientX
 
 function canSteer() {
   return isPlaying() && ball.state.alive && !victoryPhase && !handActive;
+}
+
+/** 键盘控球：A/D 或 ←/→ 按住时按固定速度推目标点，手势模式下让位（与鼠标一致） */
+function applyKeyboardSteer(deltaTime) {
+  if (keysHeld.size === 0 || !canSteer()) return;
+  let dir = 0;
+  for (const code of keysHeld) dir += STEER_KEYS[code];
+  if (dir !== 0) ball.steerBy(Math.sign(dir) * KEY_STEER_SPEED * deltaTime);
 }
 
 canvas.addEventListener('pointerdown', (event) => {
@@ -587,7 +615,7 @@ window.addEventListener('pointermove', (event) => {
   const previousX = touchPoints.get(event.pointerId);
   touchPoints.set(event.pointerId, event.clientX);
   if (touchPoints.size !== 1 || !canSteer()) return;
-  ball.steerBy((event.clientX - previousX) * LEVELS[levelIndex].sensitivity * TOUCH_STEER_GAIN);
+  ball.steerBy((event.clientX - previousX) * steerScale(saved.sensitivity, window.innerWidth, true));
 });
 function endTouch(event) {
   if (event.pointerType !== 'touch') return;
@@ -599,6 +627,7 @@ window.addEventListener('pointercancel', endTouch);
 
 function onResize() {
   camera.aspect = window.innerWidth / window.innerHeight;
+  camera.fov = fitFov(camera.aspect);
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
@@ -615,7 +644,35 @@ function dispose() {
   if (scene.environment) scene.environment.dispose();
   renderer.dispose();
 }
-window.addEventListener('pagehide', dispose);
+window.addEventListener('keyup', (event) => keysHeld.delete(event.code));
+
+/** 失去焦点 / 切走标签页 / WebGL 上下文丢失时自动暂停，避免玩家没看着画面就死了 */
+function autoPause() {
+  keysHeld.clear();
+  if (screen === 'playing') {
+    pauseGame();
+  } else if (screen === 'countdown') {
+    ui.hideCountdown();
+    screen = 'paused';
+    ui.showPauseMenu();
+  }
+}
+window.addEventListener('blur', autoPause);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) autoPause();
+});
+// three.js 自己会 preventDefault 并在恢复时重建 GL 对象；这里只补它不管的两件事
+canvas.addEventListener('webglcontextlost', autoPause);
+canvas.addEventListener('webglcontextrestored', buildEnvironment);
+
+window.addEventListener('pagehide', (event) => {
+  // persisted = 页面进入 bfcache，之后可能被原样恢复，此时销毁渲染器会让「返回」得到一个死页面
+  if (event.persisted) {
+    autoPause();
+    return;
+  }
+  dispose();
+});
 
 /* 开局：复位到第 1 关的初始画面，但停在主页，等「开始闯关」。
  * 渲染循环照常跑，所以主页背后仍能看到行星与动态星空。 */
@@ -651,6 +708,7 @@ function stepFrame(deltaTime) {
       updateVictorySuck(deltaTime);
     } else if (!victoryPhase) {
       applyHandGesture();
+      applyKeyboardSteer(deltaTime);
       ball.update(deltaTime);
       if (blackhole.update(deltaTime, ball.state) === 'captured') {
         beginVictory();

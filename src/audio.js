@@ -144,6 +144,10 @@ export function createAudio() {
     click() {
       tone(660, 0.06, 0.1, 'sine');
     },
+    /** 想跳但跳不了（冷却 / 额度用完）：一声短促低音，告诉玩家按键收到了 */
+    deny() {
+      tone(150, 0.07, 0.08, 'square');
+    },
     /** 通关琶音 */
     clear() {
       [523, 659, 784, 1046].forEach((freq, i) => {

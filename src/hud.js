@@ -1,4 +1,4 @@
-import { COMBO_VISIBLE_SECONDS, PERFECT_CHANCE, SCENE_DISTANCE } from './config.js';
+import { CENTER_MULTIPLIER_MAX, COMBO_VISIBLE_SECONDS, PERFECT_OFFSET, SCENE_DISTANCE } from './config.js';
 import { SCENES } from './scenes.js';
 import { LEVELS } from './levels.js';
 
@@ -64,7 +64,7 @@ export function createHud(onSelectPlanet, onRestart, onPickLevel) {
   });
 
   const GAMEOVER_COPY = {
-    shatter: ['小球碎了', '砸在了异色方块上'],
+    shatter: ['小球碎了', '砸在了异色竖条上'],
     fall: ['坠入太空', '落进了轨道的缝隙']
   };
 
@@ -83,7 +83,7 @@ export function createHud(onSelectPlanet, onRestart, onPickLevel) {
   }
 
   return {
-    registerHit(colorHex, centered = false) {
+    registerHit(colorHex, centered = false, offset = Infinity) {
       comboTimer = COMBO_VISIBLE_SECONDS;
       comboEl.style.setProperty('--glow', '#' + colorHex.toString(16).padStart(6, '0'));
       comboEl.style.opacity = '1';
@@ -91,7 +91,7 @@ export function createHud(onSelectPlanet, onRestart, onPickLevel) {
       let multiplier;
       if (centered) {
         centerStreak += 1;
-        multiplier = Math.pow(2, centerStreak); // 2, 4, 8, 16...
+        multiplier = Math.min(CENTER_MULTIPLIER_MAX, Math.pow(2, centerStreak)); // 2, 4, 8 … 封顶
         comboWordEl.textContent = 'CENTER';
         comboCountEl.textContent = 'x' + multiplier;
         popElement(comboWordEl);
@@ -104,7 +104,8 @@ export function createHud(onSelectPlanet, onRestart, onPickLevel) {
         } else {
           comboVisible = true;
           comboCount = 1;
-          comboWordEl.textContent = Math.random() < PERFECT_CHANCE ? 'PERFECT' : 'GREAT';
+          // 落点越接近轨道片中心越好看：贴边、靠吸附容差救回来的只给 GREAT
+          comboWordEl.textContent = offset < PERFECT_OFFSET ? 'PERFECT' : 'GREAT';
           popElement(comboWordEl);
         }
         comboCountEl.textContent = 'x' + comboCount;

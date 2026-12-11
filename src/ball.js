@@ -4,6 +4,7 @@ import {
   BOUNCE_SPEED,
   DECK_HEIGHT,
   GRAVITY,
+  JUMP_COOLDOWN_LANDINGS,
   JUMP_SPEED,
   LANDING_EDGE,
   LANDING_Y,
@@ -50,6 +51,7 @@ export function createBall(scene, track, hooks = {}) {
     squash: 0,
     rippleLife: 0,
     lateralX: 0,
+    jumpCooldown: 0, // 还要再安全落地几次才能再跳（0 = 可以跳）
     alive: true,
     death: null
   };
@@ -63,6 +65,7 @@ export function createBall(scene, track, hooks = {}) {
   let flightTime = -2 * BOUNCE_SPEED / GRAVITY;
   let landingIndex = 0;
   let airJumps = 0;
+  let jumpCooldown = 0;
   let currentColor = 0xffffff;
   let lateralX = 0;
   let lateralTarget = 0;
@@ -136,6 +139,10 @@ export function createBall(scene, track, hooks = {}) {
     bounceSpeed = BOUNCE_SPEED;
     bounceTime = simTime;
     flightTime = -2 * BOUNCE_SPEED / GRAVITY;
+    // 这次腾空里跳过就进入冷却（按推进的排数计）；没跳则冷却减一次。必须在 airJumps 清零之前结算。
+    if (airJumps > 0) jumpCooldown = airJumps * JUMP_COOLDOWN_LANDINGS;
+    else if (jumpCooldown > 0) jumpCooldown -= 1;
+    state.jumpCooldown = jumpCooldown;
     airJumps = 0;
     aimAtLanding();
     state.squash = Math.min(0.28, impact * 0.028);
@@ -155,6 +162,8 @@ export function createBall(scene, track, hooks = {}) {
     flightTime = -2 * BOUNCE_SPEED / GRAVITY;
     landingIndex = 1;
     airJumps = 0;
+    jumpCooldown = 0;
+    state.jumpCooldown = 0;
     aimAtLanding();
     state.depth = bounceDepth;
     state.height = LANDING_Y;
@@ -178,8 +187,11 @@ export function createBall(scene, track, hooks = {}) {
   }
 
   function jump(count = 1) {
-    if (!state.alive || airJumps >= MAX_AIR_JUMPS) return;
-    const step = Math.max(1, Math.round(count)); // 连跳：一次推进多格（手势 ✌ 用）
+    // 返回 true = 真的起跳了；冷却中 / 本次腾空额度用完 / 球已死 都返回 false，由调用方给反馈
+    const allowed = MAX_AIR_JUMPS - airJumps;
+    if (!state.alive || allowed <= 0 || jumpCooldown > 0) return false;
+    // 连跳：一次推进多排（手势 ✌ 用），同一次腾空累计不超过 MAX_AIR_JUMPS
+    const step = Math.min(allowed, Math.max(1, Math.round(count)));
     const elapsed = simTime - bounceTime;
     const height = bounceHeight + bounceSpeed * elapsed + 0.5 * GRAVITY * elapsed * elapsed;
     const velocity = bounceSpeed + GRAVITY * elapsed;
@@ -191,8 +203,8 @@ export function createBall(scene, track, hooks = {}) {
     // 落点 = bounceDepth + bounceVz × 滞空时间，据此反解需要把竖直初速设成多少：
     //   flightTimeFrom(h, s) = (s + sqrt(s² + 2g·(h-LANDING_Y))) / g = 滞空时间
     //   ==> s = g·滞空时间 / 2 - (h-LANDING_Y) / 滞空时间   （g = -GRAVITY = 24）
-    const targetIndex = landingIndex + step;
-    track.ensureIndex(targetIndex); // 连跳瞄准较远格子前，先补足该片
+    // 按「排」前进：竖条组的 3 条共用一个中心，按序号 +1 只会换到同一排的另一条，等于没跳
+    const targetIndex = track.rowAhead(landingIndex, step);
     const travel = track.centerOf(targetIndex) - bounceDepth; // 前方为负
     if (travel < 0 && bounceVz < 0) {
       const flight = travel / bounceVz; // 需要的滞空时间（> 0）
@@ -211,6 +223,7 @@ export function createBall(scene, track, hooks = {}) {
     // 跳跃后重新计算前进速度，使其瞄准新目标轨道中心，
     // 确保前后跳跃距离一致，避免因速度不对齐导致落入缝隙。
     aimAtLanding();
+    return true;
   }
 
   function rebase() {

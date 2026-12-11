@@ -250,7 +250,7 @@ export function createBlackHole(scene) {
     },
     update(deltaTime, ballState) {
       if (!active) return null;
-      shared.uTime += deltaTime;
+      shared.uTime.value += deltaTime;
       if (spawnAnim < 1) {
         spawnAnim = Math.min(1, spawnAnim + deltaTime / 0.45);
         shared.uSpawn.value = spawnAnim * (2 - spawnAnim);

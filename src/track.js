@@ -34,6 +34,7 @@ const LANE_FIRST = 1;
 const LANE_REST = 2;
 const LONG_GROUP_SIZE = 1;
 const SQUARE_GROUP_SIZE = 3;
+const DEFAULT_STRIP_RUN = [2, 5];
 
 export function createTrack(scene) {
   const mesh = new THREE.InstancedMesh(
@@ -64,6 +65,7 @@ export function createTrack(scene) {
   const groupQueue = [];
   let squareCountdown = 0; // 距离下一个大方块还要刷几组条形块（每次大方块后随机 2~5）
   let mode = 'mixed';
+  let stripRun = DEFAULT_STRIP_RUN;
   let openingColor = TRACK_COLORS[0];
 
   function slotOf(index) {
@@ -109,9 +111,9 @@ export function createTrack(scene) {
       groupQueue.push(LONG_PIECE_LEN, openingColor, TRACK_WIDTH, 0, LONG_KIND);
       return;
     }
-    // 大方块后随机刷 2~5 组条形块，然后再下一个大方块
+    // 大方块后随机刷 stripRun[0]~stripRun[1] 组条形块，然后再下一个大方块
     if (squareCountdown <= 0) {
-      squareCountdown = 2 + Math.floor(Math.random() * 4); // 2, 3, 4, 5
+      squareCountdown = stripRun[0] + Math.floor(Math.random() * (stripRun[1] - stripRun[0] + 1));
       const color = TRACK_COLORS[Math.floor(Math.random() * TRACK_COLORS.length)];
       groupQueue.push(LONG_PIECE_LEN, color, TRACK_WIDTH, 0, LONG_KIND);
       return;
@@ -189,6 +191,30 @@ export function createTrack(scene) {
     }
   }
 
+  /** 补足轨道片，直到索引 index 已生成（连跳需瞄准较远的片时用） */
+  function ensureIndex(index) {
+    let guard = 0;
+    while (head <= index && guard < PIECE_POOL) {
+      const previous = slotOf(head - 1);
+      spawnPiece(head === 0 ? 0 : pieceCenter[previous]);
+      guard += 1;
+    }
+  }
+
+  /** 从 index 所在的那一排起往前数 rows 排，返回目标排第一片的序号。
+   *  竖条组的 3 条共用一个中心，算一排；长块自己一排。 */
+  function rowAhead(index, rows) {
+    let target = index;
+    for (let step = 0; step < rows; step += 1) {
+      ensureIndex(target + SQUARE_GROUP_SIZE); // 一排最多 3 片，下一排的首片必在此范围内
+      const center = pieceCenter[slotOf(target)];
+      let next = target + 1;
+      while (next < head && Math.abs(pieceCenter[slotOf(next)] - center) < 1e-6) next += 1;
+      target = next;
+    }
+    return target;
+  }
+
   function beginFrame() {
     mesh.instanceMatrix.clearUpdateRanges();
     if (mesh.instanceColor) mesh.instanceColor.clearUpdateRanges();
@@ -201,12 +227,13 @@ export function createTrack(scene) {
     dirty = false;
   }
 
-  function reset(originDepth, nextMode = 'mixed') {
+  function reset(originDepth, nextMode = 'mixed', nextStripRun = DEFAULT_STRIP_RUN) {
     head = 0;
     tail = 0;
     groupQueue.length = 0;
     squareCountdown = 0;
     mode = nextMode;
+    stripRun = nextStripRun;
     openingColor = TRACK_COLORS[Math.floor(Math.random() * TRACK_COLORS.length)];
     for (let opening = 0; opening < 3; opening += 1) {
       pushLongOpening(openingColor);
@@ -246,15 +273,8 @@ export function createTrack(scene) {
       }
       return -1;
     },
-    /** 补足轨道片，直到索引 index 已生成（连跳需瞄准较远的格子时用） */
-    ensureIndex(index) {
-      let guard = 0;
-      while (head <= index && guard < PIECE_POOL) {
-        const previous = slotOf(head - 1);
-        spawnPiece(head === 0 ? 0 : pieceCenter[previous]);
-        guard += 1;
-      }
-    },
+    ensureIndex,
+    rowAhead,
     /** 带容差、同色优先的落点判定（修复「看着同色却死」的边缘误杀）。
      *  - 只在深度命中的那一排里选（长块一排一片，竖条组一排三条，彼此不重叠）；
      *  - 若容差范围内有与 preferColor 同色的块，吸附到离球心最近的同色块 → 存活；
