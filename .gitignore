@@ -1,0 +1,6 @@
+node_modules/
+tools/standalone-build/
+tools/certs/
+tools/esbuild-pkg/
+release/
+*.zip

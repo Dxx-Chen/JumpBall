@@ -1,0 +1,18 @@
+{
+  "name": "three-ball-scene",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Three.js 3D scene with a bouncing ball",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "cert": "node tools/make-cert.mjs"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.3.0",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

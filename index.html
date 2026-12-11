@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>弹球太空之旅</title>
+  <link rel="stylesheet" href="styles/main.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.js",
+        "three/addons/": "./node_modules/three/examples/jsm/",
+        "@mediapipe/tasks-vision": "./node_modules/@mediapipe/tasks-vision/vision_bundle.mjs"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="app"></canvas>
+  <div class="hud">
+    <h1>弹球太空之旅</h1>
+    <p class="d-only">小球每 <span id="scene-step">150</span> m 切换一颗行星场景</p>
+    <p class="d-only">同色大块通过 · 异色大块碎裂 · 小竖条给球染色</p>
+    <p class="d-only">看下一块大门的颜色，把球对准同色竖条</p>
+    <p class="d-only">视角已固定 · 移动鼠标左右控球，把球对准同色竖条</p>
+    <p class="d-only">按 <kbd>Space</kbd> 跳到下一个轨道来挑选落点（前进速度不变）</p>
+    <p class="d-only">按 <kbd>H</kbd> 或「手势控球」开启摄像头手势：移掌控球、握拳起跳</p>
+    <p class="d-only">四颗行星四道关卡，每关跳够指定次数刷出黑洞，进洞进入下一关</p>
+    <p class="t-only">同色通过 · 异色碎裂 · 小竖条染色</p>
+    <p class="t-only">单指左右滑动控球 · 视角已固定</p>
+    <p class="t-only">点「用力跳」跳到下一个轨道挑落点</p>
+    <p class="t-only">把球对准下一块大门同色的竖条</p>
+    <p id="distance">0 m</p>
+    <p id="score-display">得分 0</p>
+    <p class="run-info" id="run-info">第1关 火星启程 · 碰撞 0 / 1</p>
+  </div>
+  <aside class="planet-panel">
+    <p class="planet-number" id="planet-number">[03]</p>
+    <h2 class="planet-name" id="planet-name">MARS</h2>
+    <dl id="facts"></dl>
+    <p class="next-line">下一站 <strong id="next-name">Earth</strong></p>
+    <div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+    <nav class="planet-list" id="planet-list" aria-label="行星场景"></nav>
+  </aside>
+  <button id="jump" type="button">用力跳</button>
+  <button id="open-levels" type="button">关卡选择</button>
+  <button id="toggle-hands" type="button">手势控球</button>
+  <aside id="hand-panel" hidden>
+    <div class="hand-view">
+      <video id="hand-video" playsinline muted></video>
+      <canvas id="hand-sketch" width="196" height="147"></canvas>
+    </div>
+    <p id="hand-status">正在启动…</p>
+    <p class="hand-hint">✋ 手掌左右移 = 控球 · ✊ 握拳 = 起跳（画面仅本机处理）</p>
+  </aside>
+  <div id="combo" class="combo" hidden>
+    <p class="combo-word" id="combo-word">PERFECT</p>
+    <p class="combo-count" id="combo-count">x1</p>
+  </div>
+  <div id="gameover" class="gameover" hidden>
+    <div class="gameover-card">
+      <p class="gameover-kicker" id="gameover-kicker">GAME OVER</p>
+      <h2 class="gameover-title" id="gameover-title">小球碎了</h2>
+      <p class="gameover-reason" id="gameover-reason">砸在了异色方块上</p>
+      <p class="gameover-score" id="gameover-score">这次跑了 0 m</p>
+      <button id="restart" type="button">重新开始</button>
+    </div>
+  </div>
+  <div id="level-select" class="level-select" hidden>
+    <div class="level-select-panel">
+      <p class="level-select-kicker">LEVEL SELECT</p>
+      <h2 class="level-select-title">关卡选择</h2>
+      <div class="level-cards" id="level-cards"></div>
+      <button id="close-levels" type="button">关闭</button>
+    </div>
+  </div>
+  <!-- ================= 主页 / 暂停 / 设置 / 倒计时 / 通关 ================= -->
+  <div id="home">
+    <div class="home-inner">
+      <p class="home-kicker">JUMP BALL · 四行星</p>
+      <h1 class="home-title">弹球太空之旅</h1>
+      <p class="home-sub">四颗行星 · 四道关卡 · 跳进黑洞前往下一站</p>
+      <div class="home-actions">
+        <button id="start-run" class="btn" type="button">开始闯关</button>
+        <button id="home-settings" class="btn ghost" type="button">设置</button>
+      </div>
+      <p class="home-foot">移动鼠标左右控球 · 按 <kbd>Space</kbd> 跳跃 · 同色大块通过，异色大块会碎裂</p>
+    </div>
+  </div>
+
+  <button id="pause" type="button" aria-label="暂停" hidden><i></i><i></i></button>
+
+  <div id="pause-menu" hidden>
+    <div class="menu-card">
+      <p class="menu-kicker">PAUSED</p>
+      <h2 class="menu-title">已暂停</h2>
+      <div class="menu-actions">
+        <button id="resume" class="btn" type="button">继续</button>
+        <button id="pause-levels" class="btn ghost" type="button">关卡选择</button>
+        <button id="pause-settings" class="btn ghost" type="button">设置</button>
+        <button id="quit" class="btn danger" type="button">退出</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="settings" hidden>
+    <div class="settings-card">
+      <button id="settings-back" type="button" aria-label="返回">&#8592;</button>
+      <h2 class="menu-title">设置</h2>
+      <div class="field">
+        <div class="field-label"><span>音量</span><b id="vol-value">70%</b></div>
+        <input id="vol" type="range" min="0" max="100" step="1" value="70">
+      </div>
+      <div class="field">
+        <div class="field-label"><span>手势控制</span><b id="gesture-value">关</b></div>
+        <button id="gesture-toggle" class="btn ghost" type="button">开启手势</button>
+        <p class="gesture-hint" id="gesture-hint">用摄像头追踪手掌：左右移控球、握拳起跳。需以 localhost 或 https 访问。</p>
+      </div>
+      <div class="field">
+        <div class="field-label"><span>手势灵敏度</span><b id="sens-value">50%</b></div>
+        <input id="sens" type="range" min="0" max="100" step="1" value="50">
+      </div>
+      <p class="settings-hint">数值会记住。灵敏度越高，手掌移动相同距离时球走得越远、跟手越快。</p>
+    </div>
+  </div>
+
+  <div id="countdown" hidden><span id="countdown-num">3</span></div>
+
+  <div id="allclear" hidden>
+    <div class="clear-card">
+      <p class="menu-kicker">ALL CLEAR</p>
+      <h2 class="clear-title">您已全部通关</h2>
+      <p class="clear-sub">四颗行星全部穿越，你就是黑洞旅人</p>
+      <div class="clear-actions">
+        <button id="clear-again" class="btn" type="button">再来一次</button>
+        <button id="clear-settings" class="btn ghost" type="button">设置</button>
+        <button id="clear-quit" class="btn ghost" type="button">退出</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="error"></div>
+
+  <script src="src/error-overlay.js"></script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
