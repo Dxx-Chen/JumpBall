@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import {
+  ASSIST_EDGE,
   BOUNCE_SPEED,
   DECK_HEIGHT,
   GRAVITY,
   JUMP_SPEED,
+  LANDING_EDGE,
   LANDING_Y,
   MAX_AIR_JUMPS,
   RADIUS,
@@ -64,6 +66,12 @@ export function createBall(scene, track, hooks = {}) {
   let currentColor = 0xffffff;
   let lateralX = 0;
   let lateralTarget = 0;
+  let assist = false;
+
+  // 「同色吸附辅助」：手势（单指）开关，开启后落点横向容差放宽，更易吸到同色条
+  function setAssist(on) {
+    assist = !!on;
+  }
 
   function steerBy(units) {
     lateralTarget = Math.min(STEER_MAX_X, Math.max(-STEER_MAX_X, lateralTarget + units));
@@ -94,7 +102,8 @@ export function createBall(scene, track, hooks = {}) {
     const impact = Math.abs(bounceSpeed + GRAVITY * flightTime);
     bounceDepth += bounceVz * flightTime;
     track.extend(bounceDepth);
-    const landedIndex = track.indexOf(bounceDepth, lateralX);
+    const edge = assist ? ASSIST_EDGE : LANDING_EDGE;
+    const landedIndex = track.resolveLanding(bounceDepth, lateralX, currentColor, edge);
     if (landedIndex < 0) {
       bounceHeight = LANDING_Y;
       bounceSpeed = bounceSpeed + GRAVITY * flightTime;
@@ -156,6 +165,7 @@ export function createBall(scene, track, hooks = {}) {
     state.lateralX = 0;
     lateralX = 0;
     lateralTarget = 0;
+    assist = false;
     state.alive = true;
     state.death = null;
     mesh.visible = true;
@@ -167,8 +177,9 @@ export function createBall(scene, track, hooks = {}) {
     setColor(track.colorOf(0));
   }
 
-  function jump() {
+  function jump(count = 1) {
     if (!state.alive || airJumps >= MAX_AIR_JUMPS) return;
+    const step = Math.max(1, Math.round(count)); // 连跳：一次推进多格（手势 ✌ 用）
     const elapsed = simTime - bounceTime;
     const height = bounceHeight + bounceSpeed * elapsed + 0.5 * GRAVITY * elapsed * elapsed;
     const velocity = bounceSpeed + GRAVITY * elapsed;
@@ -176,11 +187,13 @@ export function createBall(scene, track, hooks = {}) {
     bounceHeight = Math.max(LANDING_Y, height);
     track.extend(bounceDepth);
 
-    // 大跳：保持前进速度 bounceVz 不变，把落点从原本瞄准的轨道推进到下一个轨道。
+    // 大跳：保持前进速度 bounceVz 不变，把落点从原本瞄准的轨道推进到 step 格之后。
     // 落点 = bounceDepth + bounceVz × 滞空时间，据此反解需要把竖直初速设成多少：
     //   flightTimeFrom(h, s) = (s + sqrt(s² + 2g·(h-LANDING_Y))) / g = 滞空时间
     //   ==> s = g·滞空时间 / 2 - (h-LANDING_Y) / 滞空时间   （g = -GRAVITY = 24）
-    const travel = track.centerOf(landingIndex + 1) - bounceDepth; // 前方为负
+    const targetIndex = landingIndex + step;
+    track.ensureIndex(targetIndex); // 连跳瞄准较远格子前，先补足该片
+    const travel = track.centerOf(targetIndex) - bounceDepth; // 前方为负
     if (travel < 0 && bounceVz < 0) {
       const flight = travel / bounceVz; // 需要的滞空时间（> 0）
       const gravity = -GRAVITY;         // 24
@@ -193,8 +206,8 @@ export function createBall(scene, track, hooks = {}) {
     }
     bounceTime = simTime;
     flightTime = flightTimeFrom(bounceHeight, bounceSpeed);
-    landingIndex += 1;
-    airJumps += 1;
+    landingIndex = targetIndex;
+    airJumps += step;
     // 跳跃后重新计算前进速度，使其瞄准新目标轨道中心，
     // 确保前后跳跃距离一致，避免因速度不对齐导致落入缝隙。
     aimAtLanding();
@@ -312,6 +325,7 @@ export function createBall(scene, track, hooks = {}) {
     state,
     reset,
     jump,
+    setAssist,
     steerBy,
     setLateralTarget,
     update,

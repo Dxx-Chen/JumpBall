@@ -159,7 +159,7 @@ function startLevel(index) {
   deathKind = null;
   deathTimer = 0;
   bounceCount = 0;
-  fistLatched = false;
+  resetGestureLatches();
   victoryPhase = null;
   victoryTimer = 0;
   suckData = null;
@@ -345,7 +345,14 @@ let handActive = false;
 let handStarting = false;
 let handTracker = null;
 let handGesture = null;
-let fistLatched = false;
+const gestureLatch = { fist: false, two: false, one: false };
+let assistOn = false;
+
+function resetGestureLatches() {
+  gestureLatch.fist = false;
+  gestureLatch.two = false;
+  gestureLatch.one = false;
+}
 
 const handsBtn = document.getElementById('toggle-hands');
 const handPanel = document.getElementById('hand-panel');
@@ -367,7 +374,9 @@ function errorHint(err) {
 function stopHands() {
   handActive = false;
   handGesture = null;
-  fistLatched = false;
+  resetGestureLatches();
+  assistOn = false;
+  ball.setAssist(false);
   if (handTracker) handTracker.stop();
   handsBtn.classList.remove('active');
   handsBtn.textContent = '手势控球';
@@ -389,7 +398,7 @@ function setGestureEnabled(on) {
 function savedGestureHint() {
   return handTracker
     ? null
-    : '用摄像头追踪手掌：左右移控球、握拳起跳。需以 localhost 或 https 访问。';
+    : '用摄像头追踪手掌：移动控球，✊握拳单跳，✌二指连跳两格，☝单指切换吸附。需以 localhost 或 https 访问。';
 }
 
 async function toggleHands() {
@@ -416,7 +425,7 @@ async function toggleHands() {
     handActive = true;
     handsBtn.classList.add('active');
     handsBtn.textContent = '关闭手势';
-    ui.renderGesture(true, '手势已开启：手掌左右移控球，握拳起跳。');
+    ui.renderGesture(true, '手势已开启：移动控球，✊单跳 / ✌连跳两格 / ☝切换吸附辅助。');
     saveSettings({ gestureOn: true });
   } catch (err) {
     console.warn('手势模式启动失败：', err);
@@ -432,22 +441,42 @@ async function toggleHands() {
   }
 }
 
+/** 切换「同色吸附辅助」：手势 ☝ 单指触发，放宽落点横向容差，更易吸到同色条 */
+function toggleAssist() {
+  assistOn = !assistOn;
+  ball.setAssist(assistOn);
+  audio.click();
+  flashHandsButton(assistOn ? '☝ 吸附辅助 开' : '☝ 吸附辅助 关');
+}
+
 function applyHandGesture() {
   if (!handGesture || !ball.state.alive) return;
   if (handGesture.present) ball.setLateralTarget(handGesture.norm * STEER_MAX_X);
-  if (handGesture.fist) {
-    if (!fistLatched) {
-      fistLatched = true;
-      doJump();
-    }
-  } else {
-    fistLatched = false;
+  const pose = handGesture.pose;
+  const isAction = pose === 'fist' || pose === 'two' || pose === 'one';
+  if (!handGesture.present || !isAction) {
+    resetGestureLatches(); // 张开 / 无手时解锁，允许下次重新触发
+    return;
+  }
+  // 离散手势各自锁存：同一姿势只触发一次，换姿势或张开后重新可用
+  if (pose === 'fist') {
+    gestureLatch.two = false;
+    gestureLatch.one = false;
+    if (!gestureLatch.fist) { gestureLatch.fist = true; doJump(1); }
+  } else if (pose === 'two') {
+    gestureLatch.fist = false;
+    gestureLatch.one = false;
+    if (!gestureLatch.two) { gestureLatch.two = true; doJump(2); }
+  } else if (pose === 'one') {
+    gestureLatch.fist = false;
+    gestureLatch.two = false;
+    if (!gestureLatch.one) { gestureLatch.one = true; toggleAssist(); }
   }
 }
 
-/** 起跳的唯一入口：三处调用（空格 / 按钮 / 握拳）共用，顺带播音效 */
-function doJump() {
-  ball.jump();
+/** 起跳的唯一入口：count 格连跳（空格 / 按钮 = 1，✌ 手势 = 2），顺带播音效 */
+function doJump(count = 1) {
+  ball.jump(count);
   audio.jump();
 }
 
@@ -469,7 +498,7 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Space') {
     event.preventDefault();
     if (event.repeat || !isPlaying() || victoryPhase) return;
-    doJump();
+    doJump(event.shiftKey ? 2 : 1); // 空格=单格跳，Shift+空格=连跳两格
   }
 });
 document.getElementById('jump').addEventListener('click', () => {

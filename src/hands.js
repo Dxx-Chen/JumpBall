@@ -40,9 +40,35 @@ function palmXNorm(lm) {
   return t * 2 - 1; // -1（画面左）.. +1（画面右），与球控方向同向
 }
 
-// 纯函数，导出供单元测试：原始 21 点 → 归一化控球位置 + 握拳判定
+// 手指计数（不含拇指，仅四指，几何稳定可靠）：指尖比第二关节更远离手腕即算伸展
+function fingersExtended(lm) {
+  let n = 0;
+  for (let i = 0; i < 4; i += 1) {
+    if (dist2d(lm[TIPS[i]], lm[0]) > dist2d(lm[PIPS[i]], lm[0]) * 1.08) n += 1;
+  }
+  return n;
+}
+
+// 姿态分类：✊握拳=0 指、☝单指=1、✌二指=2、✋张开≥3
+export function classifyPose(lm) {
+  const n = fingersExtended(lm);
+  if (n === 0) return 'fist';
+  if (n === 1) return 'one';
+  if (n === 2) return 'two';
+  return 'open';
+}
+
+export const POSE_LABEL = {
+  fist: '✊ 握拳 · 单跳',
+  two: '✌ 二指 · 连跳两格',
+  one: '☝ 单指 · 切换吸附',
+  open: '✋ 手掌移动 · 控球'
+};
+
+// 纯函数，导出供单元测试：原始 21 点 → 归一化控球位置 + 姿态判定
 export function analyzeHand(lm) {
-  return { norm: palmXNorm(lm), fist: isFistPose(lm) };
+  const pose = classifyPose(lm);
+  return { norm: palmXNorm(lm), pose, fist: pose === 'fist' };
 }
 
 export function createHandTracker({ videoEl, canvasEl, statusEl, onFrame }) {
@@ -52,6 +78,9 @@ export function createHandTracker({ videoEl, canvasEl, statusEl, onFrame }) {
   let lastVideoTime = -1;
   let smoothed = 0;
   let fistFrames = 0;
+  let rawPose = null;
+  let poseStreak = 0;
+  let stablePose = 'open';
   let stream = null;
 
   function setStatus(text) {
@@ -94,17 +123,22 @@ export function createHandTracker({ videoEl, canvasEl, statusEl, onFrame }) {
       // 单帧推理失败直接跳过，不打断循环
     }
     if (lm) {
-      fist = isFistPose(lm);
-      // 布尔防抖：连续 2 帧判定才算握拳，滤掉半开半合的过渡帧
-      fistFrames = fist ? fistFrames + 1 : 0;
-      const fistStable = fistFrames >= 2;
+      const raw = classifyPose(lm);
+      // 姿态防抖：连续帧一致才切换；张开即时生效，离散动作需 2 帧过滤半开半合过渡
+      if (raw === rawPose) poseStreak += 1;
+      else { rawPose = raw; poseStreak = 1; }
+      if (poseStreak >= (raw === 'open' ? 1 : 2)) stablePose = raw;
+      fist = stablePose === 'fist';
       smoothed += (palmXNorm(lm) - smoothed) * params.emaAlpha;
-      setStatus(fistStable ? '✊ 握拳 · 起跳！' : '✋ 手掌移动 · 控球');
-      onFrame({ present: true, norm: smoothed, fist: fistStable });
+      setStatus(POSE_LABEL[stablePose] || '✋ 手掌移动 · 控球');
+      onFrame({ present: true, norm: smoothed, pose: stablePose, fist });
     } else {
-      fistFrames = 0;
+      rawPose = null;
+      poseStreak = 0;
+      stablePose = 'open';
+      fist = false;
       setStatus('未检测到手 · 掌心朝向摄像头');
-      onFrame({ present: false, norm: smoothed, fist: false });
+      onFrame({ present: false, norm: smoothed, pose: 'open', fist: false });
     }
     drawOverlay(lm, fist);
   }
@@ -140,7 +174,9 @@ export function createHandTracker({ videoEl, canvasEl, statusEl, onFrame }) {
     await ensureLandmarker();
     running = true;
     smoothed = 0;
-    fistFrames = 0;
+    rawPose = null;
+    poseStreak = 0;
+    stablePose = 'open';
     rafId = requestAnimationFrame(tick);
   }
 

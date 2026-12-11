@@ -246,6 +246,43 @@ export function createTrack(scene) {
       }
       return -1;
     },
+    /** 补足轨道片，直到索引 index 已生成（连跳需瞄准较远的格子时用） */
+    ensureIndex(index) {
+      let guard = 0;
+      while (head <= index && guard < PIECE_POOL) {
+        const previous = slotOf(head - 1);
+        spawnPiece(head === 0 ? 0 : pieceCenter[previous]);
+        guard += 1;
+      }
+    },
+    /** 带容差、同色优先的落点判定（修复「看着同色却死」的边缘误杀）。
+     *  - 只在深度命中的那一排里选（长块一排一片，竖条组一排三条，彼此不重叠）；
+     *  - 若容差范围内有与 preferColor 同色的块，吸附到离球心最近的同色块 → 存活；
+     *  - 否则取容差范围内最近的块，照常按异色碎裂 / 染色处理；
+     *  - 完全够不到任何块才返回 -1（真空隙坠亡）。
+     * edge 为横向吸附容差（在球半径与缝隙之间取一个防误杀的宽容值）。 */
+    resolveLanding(depth, lateral, preferColor, edge = 0) {
+      let bestSame = null;
+      let bestAny = null;
+      for (let index = tail; index < head; index += 1) {
+        const slot = slotOf(index);
+        const length = pieceLength[slot];
+        if (length <= 0) continue;
+        // 深度需落在该片（含半格球径余量）范围内
+        if (Math.abs(depth - pieceCenter[slot]) > length / 2 + 0.5) continue;
+        const dx = Math.abs(lateral - pieceX[slot]);
+        const reach = pieceWidth[slot] / 2 + edge;
+        if (dx > reach) continue;
+        const isSafeColor = pieceKind[slot] === LONG_KIND || pieceColor[slot] === preferColor;
+        if (isSafeColor) {
+          if (!bestSame || dx < bestSame.dx) bestSame = { index, dx };
+        }
+        if (!bestAny || dx < bestAny.dx) bestAny = { index, dx };
+      }
+      if (bestSame) return bestSame.index;
+      if (bestAny) return bestAny.index;
+      return -1;
+    },
     colorOf(index) {
       return pieceColor[slotOf(index)];
     },

@@ -2,7 +2,12 @@ export const RADIUS = 1;
 export const GRAVITY = -24;
 export const BOUNCE_SPEED = 10;
 export const JUMP_SPEED = 14.5;
-export const MAX_AIR_JUMPS = 2;
+// 主动跳跃次数上限：Infinity = 同一次腾空可无限连跳（原为 2 段跳）。
+export const MAX_AIR_JUMPS = Infinity;
+// 落点横向吸附容差：球半径大、竖条窄，纯点命中会在边缘误杀「看着同色」的落点。
+// 基础容差修复贴边误判；「同色吸附辅助」手势开启后放宽到 ASSIST_EDGE。
+export const LANDING_EDGE = 0.35;
+export const ASSIST_EDGE = 0.9;
 export const MOUSE_STEER_SENSITIVITY = 0.006;
 export const STEER_MAX_X = 3;
 export const STEER_SMOOTH = 0.0001;
